@@ -1,0 +1,85 @@
+// Firestore Security Rules for MasjidConnect.
+//
+// Deploy these rules to Firebase Console:
+// 1. Go to Firebase Console
+// 2. Select your project
+// 3. Go to Firestore Database
+// 4. Click "Rules" tab
+// 5. Copy and paste the content of this file.
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function userSameMasjid(userId1, userId2) {
+      let user1 = get(/databases/$(database)/documents/users/$(userId1));
+      let user2 = get(/databases/$(database)/documents/users/$(userId2));
+      return user1.data.masjidId == user2.data.masjidId;
+    }
+
+    function userInMasjid(userId, masjidId) {
+      let user = get(/databases/$(database)/documents/users/$(userId));
+      return user.data.masjidId == masjidId;
+    }
+
+    // Masjids collection — publicly readable, controlled writes
+    match /masjids/{masjidId} {
+      allow read: if true;
+      allow create: if request.auth != null;
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.registeredBy;
+      allow delete: if false;
+    }
+
+    // Users collection — personal data protected
+    match /users/{userId} {
+      allow read: if request.auth != null
+        && (request.auth.uid == userId
+        || userSameMasjid(request.auth.uid, userId));
+      allow create: if request.auth != null
+        && request.auth.uid == request.resource.data.uid;
+      allow update: if request.auth != null
+        && request.auth.uid == userId;
+      allow delete: if false;
+    }
+
+    // Salah logs — only user can read their own
+    match /salahLogs/{logId} {
+      allow read: if request.auth != null
+        && request.auth.uid == resource.data.userId;
+      allow create: if request.auth != null
+        && request.auth.uid == request.resource.data.userId;
+      allow update, delete: if false;
+    }
+
+    // Weekly campaigns — all members can read
+    match /weeklyCampaigns/{campaignId} {
+      allow read: if request.auth != null
+        && userInMasjid(request.auth.uid, resource.data.masjidId);
+      allow write: if false; // Backend only
+    }
+
+    // Prayer time cache — publicly accessible
+    match /prayerTimeCache/{cacheId} {
+      allow read: if true;
+      allow write: if false; // Backend only
+    }
+
+    // Masjid rooms — members only
+    match /masjidRooms/{messageId} {
+      allow read: if request.auth != null
+        && userInMasjid(request.auth.uid, resource.data.masjidId);
+      allow create: if request.auth != null
+        && request.auth.uid == request.resource.data.senderId
+        && userInMasjid(request.auth.uid, request.resource.data.masjidId);
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.senderId
+        && userInMasjid(request.auth.uid, resource.data.masjidId);
+      allow delete: if request.auth != null
+        && request.auth.uid == resource.data.senderId;
+    }
+
+  }
+}
+
