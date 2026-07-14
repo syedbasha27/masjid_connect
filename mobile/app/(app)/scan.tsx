@@ -59,7 +59,7 @@ export default function ScanScreen() {
       // Call scan endpoint
       const response = await api.scanSalah(
         user.uid,
-        user.masjidId,
+        masjidId,
         new Date().toISOString(),
         0,
         0

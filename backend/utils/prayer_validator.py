@@ -55,10 +55,15 @@ def detect_active_salah(
     today = current_time.date()
     
     for salah_name, time_str in prayer_times.items():
-        if salah_name in PRAYER_NAMES:
-            hours, minutes = map(int, time_str.split(":"))
-            prayer_dt = datetime.combine(today, datetime.strptime(time_str, "%H:%M").time())
-            prayer_datetimes[salah_name] = prayer_dt
+        if salah_name in PRAYER_NAMES and time_str:
+            try:
+                # Aladhan API timings can sometimes have "HH:MM (TZ)" format or extra spaces
+                clean_time_str = time_str.split()[0]
+                prayer_time_obj = datetime.strptime(clean_time_str, "%H:%M").time()
+                prayer_dt = datetime.combine(today, prayer_time_obj)
+                prayer_datetimes[salah_name] = prayer_dt
+            except Exception:
+                continue
     
     # Check each prayer in order of priority (Fajr first)
     for salah_name in PRAYER_NAMES:
@@ -68,8 +73,8 @@ def detect_active_salah(
                 return salah_name
     
     return None
-
-
+ 
+ 
 def get_next_prayer_time(
     current_time: datetime,
     prayer_times: Dict[str, str]
@@ -81,11 +86,15 @@ def get_next_prayer_time(
     today = current_time.date()
     
     for salah_name in PRAYER_NAMES:
-        if salah_name in prayer_times:
-            hours, minutes = map(int, prayer_times[salah_name].split(":"))
-            prayer_dt = datetime.combine(today, datetime.strptime(prayer_times[salah_name], "%H:%M").time())
-            
-            if prayer_dt > current_time:
-                return salah_name, prayer_times[salah_name]
+        if salah_name in prayer_times and prayer_times[salah_name]:
+            try:
+                clean_time_str = prayer_times[salah_name].split()[0]
+                prayer_time_obj = datetime.strptime(clean_time_str, "%H:%M").time()
+                prayer_dt = datetime.combine(today, prayer_time_obj)
+                
+                if prayer_dt > current_time:
+                    return salah_name, prayer_times[salah_name]
+            except Exception:
+                continue
     
     return None, None

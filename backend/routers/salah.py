@@ -80,8 +80,34 @@ async def scan_salah(request: ScanRequest):
                 "Isha": cache_doc.to_dict().get("isha")
             }
         else:
-            # In production, fetch from API
-            raise HTTPException(status_code=500, detail="Prayer times not available")
+            lat = coords.get("lat")
+            lng = coords.get("lng")
+            if not lat or not lng:
+                raise HTTPException(status_code=400, detail="Masjid coordinates not set and prayer times not cached")
+            
+            from routers.prayer_times import fetch_prayer_times
+            prayer_data = await fetch_prayer_times(lat, lng)
+            if prayer_data:
+                prayer_times = {
+                    "Fajr": prayer_data.get("Fajr"),
+                    "Dhuhr": prayer_data.get("Dhuhr"),
+                    "Asr": prayer_data.get("Asr"),
+                    "Maghrib": prayer_data.get("Maghrib"),
+                    "Isha": prayer_data.get("Isha")
+                }
+                # Cache it
+                db.collection("prayerTimeCache").document(cache_key).set({
+                    "masjidId": request.masjidId,
+                    "date": today,
+                    "fajr": prayer_times["Fajr"],
+                    "dhuhr": prayer_times["Dhuhr"],
+                    "asr": prayer_times["Asr"],
+                    "maghrib": prayer_times["Maghrib"],
+                    "isha": prayer_times["Isha"],
+                    "fetchedAt": datetime.utcnow()
+                })
+            else:
+                raise HTTPException(status_code=500, detail="Prayer times not available and failed to fetch")
         
         # Detect active salah
         active_salah = detect_active_salah(scan_time, prayer_times)

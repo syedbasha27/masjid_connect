@@ -17,9 +17,10 @@ DEMO_MODE = os.getenv("DEMO_MODE", "true").lower() in {"1", "true", "yes", "on"}
 
 
 class InMemoryDocumentSnapshot:
-    def __init__(self, document_id: str, data: dict | None):
+    def __init__(self, document_id: str, data: dict | None, reference: InMemoryDocumentReference | None = None):
         self.id = document_id
         self._data = data
+        self.reference = reference
 
     @property
     def exists(self) -> bool:
@@ -35,9 +36,13 @@ class InMemoryDocumentReference:
         self.document_id = document_id
         self._database = database
 
+    @property
+    def id(self) -> str:
+        return self.document_id
+
     def get(self):
         collection = self._database._collections.setdefault(self.collection_name, {})
-        return InMemoryDocumentSnapshot(self.document_id, collection.get(self.document_id))
+        return InMemoryDocumentSnapshot(self.document_id, collection.get(self.document_id), self)
 
     def set(self, data: dict):
         collection = self._database._collections.setdefault(self.collection_name, {})
@@ -62,7 +67,8 @@ class InMemoryDocumentReference:
 
 
 class InMemoryQuery:
-    def __init__(self, items: list[tuple[str, dict]]):
+    def __init__(self, collection: InMemoryCollectionReference, items: list[tuple[str, dict]]):
+        self._collection = collection
         self._items = items
         self._filters: list[tuple[str, str, object]] = []
         self._order_field: str | None = None
@@ -86,27 +92,40 @@ class InMemoryQuery:
         items = list(self._items)
 
         for field, op, value in self._filters:
-            # Helper to normalize datetime for comparison
-            def get_val(data_dict, f):
-                val = data_dict.get(f)
-                # Convert string timestamps to datetime if comparing with datetime
-                if isinstance(val, str) and isinstance(value, datetime):
+            def matches(data_dict):
+                raw_val = data_dict.get(field)
+                if isinstance(raw_val, str) and isinstance(value, datetime):
                     try:
-                        return datetime.fromisoformat(val.replace('Z', '+00:00'))
+                        raw_val = datetime.fromisoformat(raw_val.replace('Z', '+00:00'))
                     except ValueError:
                         pass
-                return val
 
-            if op == "==":
-                items = [(doc_id, data) for doc_id, data in items if get_val(data, field) == value]
-            elif op == "<":
-                items = [(doc_id, data) for doc_id, data in items if get_val(data, field) is not None and get_val(data, field) < value]
-            elif op == "<=":
-                items = [(doc_id, data) for doc_id, data in items if get_val(data, field) is not None and get_val(data, field) <= value]
-            elif op == ">":
-                items = [(doc_id, data) for doc_id, data in items if get_val(data, field) is not None and get_val(data, field) > value]
-            elif op == ">=":
-                items = [(doc_id, data) for doc_id, data in items if get_val(data, field) is not None and get_val(data, field) >= value]
+                if isinstance(raw_val, datetime) and isinstance(value, datetime):
+                    v1 = raw_val.astimezone(timezone.utc).replace(tzinfo=None) if raw_val.tzinfo else raw_val
+                    v2 = value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+                else:
+                    v1 = raw_val
+                    v2 = value
+
+                if v1 is None:
+                    return False
+
+                try:
+                    if op == "==":
+                        return v1 == v2
+                    elif op == "<":
+                        return v1 < v2
+                    elif op == "<=":
+                        return v1 <= v2
+                    elif op == ">":
+                        return v1 > v2
+                    elif op == ">=":
+                        return v1 >= v2
+                except TypeError:
+                    return False
+                return False
+
+            items = [(doc_id, data) for doc_id, data in items if matches(data)]
 
         if self._order_field:
             def sort_key(item):
@@ -120,7 +139,8 @@ class InMemoryQuery:
             items = items[: self._limit]
 
         for document_id, data in items:
-            yield InMemoryDocumentSnapshot(document_id, data)
+            ref = self._collection.document(document_id)
+            yield InMemoryDocumentSnapshot(document_id, data, ref)
 
 
 class InMemoryCollectionReference:
@@ -140,19 +160,19 @@ class InMemoryCollectionReference:
     def stream(self):
         collection = self._database._collections.setdefault(self.collection_name, {})
         for document_id, data in collection.items():
-            yield InMemoryDocumentSnapshot(document_id, data)
+            yield InMemoryDocumentSnapshot(document_id, data, self.document(document_id))
 
     def where(self, field: str, op: str, value):
         collection = self._database._collections.setdefault(self.collection_name, {})
-        return InMemoryQuery(list(collection.items())).where(field, op, value)
+        return InMemoryQuery(self, list(collection.items())).where(field, op, value)
 
     def order_by(self, field: str, direction: str = "ASCENDING"):
         collection = self._database._collections.setdefault(self.collection_name, {})
-        return InMemoryQuery(list(collection.items())).order_by(field, direction)
+        return InMemoryQuery(self, list(collection.items())).order_by(field, direction)
 
     def limit(self, count: int):
         collection = self._database._collections.setdefault(self.collection_name, {})
-        return InMemoryQuery(list(collection.items())).limit(count)
+        return InMemoryQuery(self, list(collection.items())).limit(count)
 
 
 class InMemoryFirestore:
